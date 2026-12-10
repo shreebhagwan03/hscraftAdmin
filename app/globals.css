@@ -1,0 +1,72 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #f8fafc;
+  color: #1e293b;
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+.w-3 {
+  width: 0.75rem;
+}
+.h-3 {
+  height: 0.75rem;
+}
+.w-3\.5 {
+  width: 0.875rem;
+}
+.h-3\.5 {
+  height: 0.875rem;
+}
+.w-4 {
+  width: 1rem;
+}
+.h-4 {
+  height: 1rem;
+}
+.w-5 {
+  width: 1.25rem;
+}
+.h-5 {
+  height: 1.25rem;
+}
+
+.inline {
+  display: inline;
+}
+.mr-1 {
+  margin-right: 0.25rem;
+}
+
+.text-indigo-600 {
+  color: #4f46e5;
+}
+.text-indigo-700 {
+  color: #4338ca;
+}
+.text-rose-500 {
+  color: #f43f5e;
+}
+.text-emerald-600 {
+  color: #059669;
+}
+.text-stone-400 {
+  color: #a8a29e;
+}
+.text-stone-600 {
+  color: #57534e;
+}
+
+@media (min-width: 961px) {
+  .md\:hidden {
+    display: none;
+  }
+}

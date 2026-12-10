@@ -13,11 +13,12 @@ import {
 } from 'lucide-react';
 import { AdminOrder, AdminOrderStatus } from '@/admin/admin-store';
 import { sounds } from '@/lib/audio';
+import { ConfirmDeleteModal } from '@/admin/components/ConfirmDeleteModal';
 
 interface AdminOrdersTabProps {
   orders: AdminOrder[];
   onUpdateStatus: (orderId: string, status: AdminOrderStatus) => void;
-  onDeleteOrder: (orderId: string) => void;
+  onDeleteOrder: (orderId: string) => Promise<void> | void;
 }
 
 const ORDER_STATUSES: AdminOrderStatus[] = [
@@ -37,6 +38,8 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | AdminOrderStatus>('ALL');
   const [inspectOrder, setInspectOrder] = useState<AdminOrder | null>(null);
+  const [confirmDeleteOrder, setConfirmDeleteOrder] = useState<AdminOrder | null>(null);
+  const [isDeletingOrder, setIsDeletingOrder] = useState(false);
 
   const filtered = orders.filter((o) => {
     if (statusFilter !== 'ALL' && o.status !== statusFilter) return false;
@@ -133,7 +136,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                 filtered.map((ord) => (
                   <tr key={ord.orderId}>
                     <td>
-                      <div style={{ fontFamily: 'monospace', fontWeight: 800, color: '#78350f' }}>
+                      <div style={{ fontFamily: 'monospace', fontWeight: 800, color: '#4338ca' }}>
                         {ord.orderId}
                       </div>
                       <div style={{ fontSize: 11, color: '#78716c' }}>{ord.createdAt}</div>
@@ -157,7 +160,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                               height: 42,
                               borderRadius: 8,
                               objectFit: 'cover',
-                              border: '1px solid rgba(180, 140, 54, 0.25)',
+                              border: '1px solid #e2e8f0',
                               flexShrink: 0,
                             }}
                           />
@@ -223,13 +226,13 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                           className="admin-icon-btn"
                           title="Inspect Custom Print Proof & Items"
                         >
-                          <Eye className="w-4 h-4 text-amber-700" />
+                          <Eye className="w-4 h-4 text-indigo-700" />
                         </button>
                         <button
                           type="button"
                           onClick={() => {
-                            sounds.playPop(400);
-                            onDeleteOrder(ord.orderId);
+                            sounds.playPop(420);
+                            setConfirmDeleteOrder(ord);
                           }}
                           className="admin-icon-btn danger"
                           title="Delete Order"
@@ -277,74 +280,173 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 14 }}>
-              {inspectOrder.items.map((it, idx) => (
-                <div
-                  key={`${it.id}-${idx}`}
-                  style={{
-                    display: 'flex',
-                    gap: 14,
-                    padding: 12,
-                    borderRadius: 12,
-                    background: '#faf8f5',
-                    border: '1px solid rgba(180, 140, 54, 0.25)',
-                    alignItems: 'center',
-                  }}
-                >
-                  <img
-                    src={it.image}
-                    alt={it.title}
+              {inspectOrder.items.map((it, idx) => {
+                const framedPreview = it.framedImage || it.image;
+                const rawOriginals = Array.isArray(it.originalPhotos)
+                  ? it.originalPhotos.filter(Boolean)
+                  : [];
+                return (
+                  <div
+                    key={`${it.id}-${idx}`}
                     style={{
-                      width: 90,
-                      height: 90,
-                      borderRadius: 10,
-                      objectFit: 'contain',
-                      background: '#ffffff',
-                      border: '1px solid #e7e5e4',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 12,
+                      padding: 14,
+                      borderRadius: 12,
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
                     }}
-                  />
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 13.5, fontWeight: 800, color: '#1c1917' }}>
-                      {it.title} (×{it.quantity})
-                    </div>
+                  >
                     <div
                       style={{
-                        marginTop: 4,
-                        padding: '6px 10px',
-                        borderRadius: 8,
-                        background: '#ffffff',
-                        border: '1px dashed rgba(180, 140, 54, 0.4)',
-                        fontSize: 12,
-                        color: '#78350f',
-                        fontWeight: 600,
-                      }}
-                    >
-                      <Sparkles className="w-3.5 h-3.5 inline mr-1 text-amber-600" />
-                      {it.variant}
-                    </div>
-                    <div
-                      style={{
-                        marginTop: 6,
                         display: 'flex',
+                        gap: 14,
                         alignItems: 'center',
-                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
                       }}
                     >
-                      <span style={{ fontWeight: 800, color: '#b45309' }}>
-                        ₹{(it.price * it.quantity).toLocaleString('en-IN')}
-                      </span>
-                      <a
-                        href={it.image}
-                        download={`${inspectOrder.orderId}-item-${idx + 1}.jpg`}
-                        className="admin-link-btn"
-                        style={{ fontSize: 11 }}
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>Download Photo Proof</span>
-                      </a>
+                      <div style={{ textAlign: 'center' }}>
+                        <img
+                          src={framedPreview}
+                          alt={it.title}
+                          style={{
+                            width: 96,
+                            height: 96,
+                            borderRadius: 10,
+                            objectFit: 'contain',
+                            background: '#ffffff',
+                            border: '1px solid #e7e5e4',
+                            display: 'block',
+                          }}
+                        />
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            marginTop: 4,
+                            fontSize: 10,
+                            fontWeight: 700,
+                            color: '#92400e',
+                            background: '#fef3c7',
+                            padding: '1px 7px',
+                            borderRadius: 999,
+                          }}
+                        >
+                          Framed Proof
+                        </span>
+                      </div>
+
+                      <div style={{ flex: 1, minWidth: 220 }}>
+                        <div style={{ fontSize: 13.5, fontWeight: 800, color: '#1c1917' }}>
+                          {it.title} (×{it.quantity})
+                        </div>
+                        <div
+                          style={{
+                            marginTop: 4,
+                            padding: '6px 10px',
+                            borderRadius: 8,
+                            background: '#ffffff',
+                            border: '1px dashed #c7d2fe',
+                            fontSize: 12,
+                            color: '#4338ca',
+                            fontWeight: 600,
+                          }}
+                        >
+                          <Sparkles className="w-3.5 h-3.5 inline mr-1 text-indigo-600" />
+                          {it.variant}
+                        </div>
+                        <div
+                          style={{
+                            marginTop: 8,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            flexWrap: 'wrap',
+                            gap: 8,
+                          }}
+                        >
+                          <span style={{ fontWeight: 800, color: '#4338ca' }}>
+                            ₹{(it.price * it.quantity).toLocaleString('en-IN')}
+                          </span>
+                          <a
+                            href={framedPreview}
+                            download={`${inspectOrder.orderId}-item-${idx + 1}-framed.jpg`}
+                            className="admin-link-btn"
+                            style={{ fontSize: 11 }}
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Download Framed View</span>
+                          </a>
+                        </div>
+                      </div>
                     </div>
+
+                    {rawOriginals.length > 0 && (
+                      <div
+                        style={{
+                          borderTop: '1px dashed #cbd5e1',
+                          paddingTop: 10,
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 800,
+                            color: '#334155',
+                            marginBottom: 8,
+                          }}
+                        >
+                          Actual Uploaded Customer Photo{rawOriginals.length > 1 ? `s (${rawOriginals.length})` : ''} (Full Uncropped):
+                        </div>
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))',
+                            gap: 10,
+                          }}
+                        >
+                          {rawOriginals.map((rawSrc, rIdx) => (
+                            <div
+                              key={rIdx}
+                              style={{
+                                background: '#ffffff',
+                                border: '1px solid #cbd5e1',
+                                borderRadius: 10,
+                                padding: 6,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 6,
+                                alignItems: 'center',
+                              }}
+                            >
+                              <img
+                                src={rawSrc}
+                                alt={`Actual upload ${rIdx + 1}`}
+                                style={{
+                                  width: '100%',
+                                  height: 76,
+                                  objectFit: 'contain',
+                                  borderRadius: 6,
+                                  background: '#f8fafc',
+                                }}
+                              />
+                              <a
+                                href={rawSrc}
+                                download={`${inspectOrder.orderId}-item-${idx + 1}-actual-${rIdx + 1}.jpg`}
+                                className="admin-link-btn"
+                                style={{ fontSize: 10.5, width: '100%', justifyContent: 'center' }}
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>Actual #{rIdx + 1}</span>
+                              </a>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <div
@@ -360,7 +462,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
               }}
             >
               <div style={{ fontSize: 13, fontWeight: 700, color: '#1c1917' }}>
-                Paid: <span style={{ color: '#b45309', fontWeight: 800 }}>₹{inspectOrder.totalPaid.toLocaleString('en-IN')}</span> ({inspectOrder.paymentMethod})
+                Paid: <span style={{ color: '#4338ca', fontWeight: 800 }}>₹{inspectOrder.totalPaid.toLocaleString('en-IN')}</span> ({inspectOrder.paymentMethod})
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
@@ -388,6 +490,33 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Confirm Delete Order Modal */}
+      <ConfirmDeleteModal
+        isOpen={Boolean(confirmDeleteOrder)}
+        title="Delete Order?"
+        description={
+          confirmDeleteOrder
+            ? `Are you sure you want to delete order ${confirmDeleteOrder.orderId} (${confirmDeleteOrder.customerName}) from Firebase?`
+            : ''
+        }
+        isDeleting={isDeletingOrder}
+        onCancel={() => setConfirmDeleteOrder(null)}
+        onConfirm={async () => {
+          if (!confirmDeleteOrder) return;
+          setIsDeletingOrder(true);
+          try {
+            await onDeleteOrder(confirmDeleteOrder.orderId);
+            sounds.playPop(400);
+            if (inspectOrder?.orderId === confirmDeleteOrder.orderId) {
+              setInspectOrder(null);
+            }
+            setConfirmDeleteOrder(null);
+          } finally {
+            setIsDeletingOrder(false);
+          }
+        }}
+      />
     </div>
   );
 };

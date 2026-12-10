@@ -10,11 +10,13 @@ import {
   Users,
   Settings,
   Store,
-  Crown,
   Menu,
   X,
   Lock,
   Unlock,
+  Database,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import {
   AdminOrder,
@@ -36,6 +38,22 @@ import {
   INITIAL_ADMIN_SETTINGS,
   ADMIN_STORAGE_KEYS,
 } from '@/admin/admin-store';
+import {
+  bulkImportProductsToFirestore,
+  clearAllAdminFirestoreData,
+  clearAllProductsFromFirestore,
+  deleteOrderFromFirestore,
+  deleteProductFromFirestore,
+  deleteProductsBatchFromFirestore,
+  saveProductToFirestore,
+  saveSettingsToFirestore,
+  subscribeAdminCustomers,
+  subscribeAdminOrders,
+  subscribeAdminProducts,
+  subscribeAdminSettings,
+  updateCustomerCoinsInFirestore,
+  updateOrderStatusInFirestore,
+} from '@/lib/firebase-admin';
 import { AdminDashboardTab } from '@/admin/components/AdminDashboardTab';
 import { AdminOrdersTab } from '@/admin/components/AdminOrdersTab';
 import { AdminProductsTab } from '@/admin/components/AdminProductsTab';
@@ -47,6 +65,12 @@ import { sounds } from '@/lib/audio';
 import '@/admin/admin.css';
 
 type AdminTab = 'dashboard' | 'orders' | 'products' | 'categories' | 'customers' | 'settings';
+
+interface ToastItem {
+  id: string;
+  type: 'success' | 'error' | 'info';
+  message: string;
+}
 
 export const AdminPanelApp: React.FC = () => {
   const { wishlistCount, coins, customPhoto } = useCart();
@@ -64,8 +88,20 @@ export const AdminPanelApp: React.FC = () => {
   const [isLocked, setIsLocked] = useState(false);
   const [pinAttempt, setPinAttempt] = useState('');
   const [pinError, setPinError] = useState(false);
+  const [firebaseStatus, setFirebaseStatus] = useState<'connecting' | 'connected' | 'error'>('connecting');
+  const [firebaseError, setFirebaseError] = useState<string | null>(null);
+  const [isSavingFirebase, setIsSavingFirebase] = useState(false);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  // Hydrate persisted admin data on client mount
+  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, type, message }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3500);
+  };
+
+  // Hydrate from local cache, then subscribe live to Firebase Firestore
   useEffect(() => {
     setOrders(loadAdminOrders());
     setProducts(loadAdminProducts());
@@ -75,63 +111,270 @@ export const AdminPanelApp: React.FC = () => {
     if (loadedSettings.adminPinEnabled) {
       setIsLocked(true);
     }
+
+    const handleFbError = (err: Error) => {
+      setFirebaseStatus('error');
+      setFirebaseError(err.message || 'Firebase Firestore connection error');
+    };
+
+    const unsubProducts = subscribeAdminProducts((items) => {
+      setProducts(items);
+      saveAdminProducts(items);
+      setFirebaseStatus('connected');
+      setFirebaseError(null);
+    }, handleFbError);
+
+    const unsubOrders = subscribeAdminOrders((items) => {
+      setOrders(items);
+      saveAdminOrders(items);
+      setFirebaseStatus('connected');
+    }, handleFbError);
+
+    const unsubCustomers = subscribeAdminCustomers((items) => {
+      setCustomers(items);
+      saveAdminCustomers(items);
+      setFirebaseStatus('connected');
+    }, handleFbError);
+
+    const unsubSettings = subscribeAdminSettings((loaded) => {
+      setSettings(loaded);
+      saveAdminSettings(loaded);
+      if (loaded.adminPinEnabled) {
+        setIsLocked(true);
+      }
+      setFirebaseStatus('connected');
+    }, handleFbError);
+
+    return () => {
+      unsubProducts();
+      unsubOrders();
+      unsubCustomers();
+      unsubSettings();
+    };
   }, []);
 
-  const handleUpdateOrderStatus = (orderId: string, status: AdminOrderStatus) => {
+  const reportWriteError = (err: unknown) => {
+    const msg = err instanceof Error ? err.message : 'Failed to save to Firebase';
+    setFirebaseStatus('error');
+    setFirebaseError(msg);
+    showToast(msg, 'error');
+  };
+
+  const handleUpdateOrderStatus = async (orderId: string, status: AdminOrderStatus) => {
     const next = orders.map((o) => (o.orderId === orderId ? { ...o, status } : o));
     setOrders(next);
     saveAdminOrders(next);
+    try {
+      await updateOrderStatusInFirestore(orderId, status);
+      showToast(`Order ${orderId} updated to "${status}"`);
+    } catch (err) {
+      reportWriteError(err);
+    }
   };
 
-  const handleDeleteOrder = (orderId: string) => {
-    const next = orders.filter((o) => o.orderId !== orderId);
-    setOrders(next);
-    saveAdminOrders(next);
+  const handleDeleteOrder = async (orderId: string) => {
+    setIsSavingFirebase(true);
+    try {
+      await deleteOrderFromFirestore(orderId);
+      const next = orders.filter((o) => o.orderId !== orderId);
+      setOrders(next);
+      saveAdminOrders(next);
+      showToast(`Order ${orderId} deleted`);
+    } catch (err) {
+      reportWriteError(err);
+      throw err;
+    } finally {
+      setIsSavingFirebase(false);
+    }
   };
 
-  const handleSaveProduct = (prod: AdminProductRecord) => {
-    setProducts((prev) => {
-      const exists = prev.some((p) => p.id === prod.id);
-      const next = exists
-        ? prev.map((p) => (p.id === prod.id ? prod : p))
-        : [prod, ...prev];
+  const handleSaveProduct = async (prod: AdminProductRecord) => {
+    const previous = products.find((p) => p.id === prod.id);
+    setIsSavingFirebase(true);
+    setFirebaseError(null);
+    try {
+      await saveProductToFirestore(prod, previous);
+      setProducts((prev) => {
+        const exists = prev.some((p) => p.id === prod.id);
+        const next = exists
+          ? prev.map((p) => (p.id === prod.id ? prod : p))
+          : [prod, ...prev];
+        saveAdminProducts(next);
+        return next;
+      });
+      setFirebaseStatus('connected');
+      const prevVis = previous ? previous.visibleOnSite !== false : true;
+      const nextVis = prod.visibleOnSite !== false;
+      if (previous && prevVis !== nextVis) {
+        showToast(
+          nextVis
+            ? `"${prod.title}" is now visible on website`
+            : `"${prod.title}" hidden from website`
+        );
+      } else {
+        showToast(
+          previous
+            ? `Product "${prod.title}" updated successfully`
+            : `Product "${prod.title}" saved to Firebase`
+        );
+      }
+    } catch (err) {
+      reportWriteError(err);
+      throw err;
+    } finally {
+      setIsSavingFirebase(false);
+    }
+  };
+
+  const handleDeleteProduct = async (id: string) => {
+    const target = products.find((p) => p.id === id);
+    if (!target) return;
+    setIsSavingFirebase(true);
+    try {
+      await deleteProductFromFirestore(target);
+      const next = products.filter((p) => p.id !== id);
+      setProducts(next);
       saveAdminProducts(next);
-      return next;
+      showToast(`Product "${target.title}" deleted`);
+    } catch (err) {
+      reportWriteError(err);
+      throw err;
+    } finally {
+      setIsSavingFirebase(false);
+    }
+  };
+
+  const handleDeleteSelectedProducts = async (ids: string[]) => {
+    const idSet = new Set(ids);
+    const targets = products.filter((p) => idSet.has(p.id));
+    if (targets.length === 0) return;
+    setIsSavingFirebase(true);
+    try {
+      await deleteProductsBatchFromFirestore(targets);
+      const next = products.filter((p) => !idSet.has(p.id));
+      setProducts(next);
+      saveAdminProducts(next);
+      showToast(`Deleted ${targets.length} selected product(s)`);
+    } catch (err) {
+      reportWriteError(err);
+      throw err;
+    } finally {
+      setIsSavingFirebase(false);
+    }
+  };
+
+  const handleImportProducts = async (
+    imported: AdminProductRecord[],
+    mode: 'merge' | 'replace'
+  ) => {
+    setIsSavingFirebase(true);
+    setFirebaseError(null);
+    try {
+      await bulkImportProductsToFirestore(imported, mode);
+      setProducts((prev) => {
+        const dedupedImported = new Map<string, AdminProductRecord>();
+        imported.forEach((item) => {
+          dedupedImported.set(item.id, item);
+        });
+
+        let next: AdminProductRecord[];
+        if (mode === 'replace') {
+          next = Array.from(dedupedImported.values());
+        } else {
+          const updatedExisting = prev.map((existing) =>
+            dedupedImported.has(existing.id) ? dedupedImported.get(existing.id)! : existing
+          );
+          const existingIds = new Set(prev.map((p) => p.id));
+          const brandNew = Array.from(dedupedImported.values()).filter(
+            (item) => !existingIds.has(item.id)
+          );
+          next = [...brandNew, ...updatedExisting];
+        }
+
+        saveAdminProducts(next);
+        return next;
+      });
+      setFirebaseStatus('connected');
+      showToast(`${imported.length} product(s) imported and saved to Firebase`);
+    } catch (err) {
+      reportWriteError(err);
+      throw err;
+    } finally {
+      setIsSavingFirebase(false);
+    }
+  };
+
+  const handleClearAllProducts = async () => {
+    setIsSavingFirebase(true);
+    try {
+      await clearAllProductsFromFirestore();
+      setProducts([]);
+      saveAdminProducts([]);
+      showToast('All products deleted from Firebase');
+    } catch (err) {
+      reportWriteError(err);
+      throw err;
+    } finally {
+      setIsSavingFirebase(false);
+    }
+  };
+
+  const handleUpdateCustomerCoins = async (customerId: string, delta: number) => {
+    let updatedBalance = 0;
+    let custName = 'Customer';
+    const next = customers.map((c) => {
+      if (c.id === customerId) {
+        updatedBalance = Math.max(0, c.coinsBalance + delta);
+        custName = c.name;
+        return { ...c, coinsBalance: updatedBalance };
+      }
+      return c;
     });
-  };
-
-  const handleDeleteProduct = (id: string) => {
-    const next = products.filter((p) => p.id !== id);
-    setProducts(next);
-    saveAdminProducts(next);
-  };
-
-  const handleUpdateCustomerCoins = (customerId: string, delta: number) => {
-    const next = customers.map((c) =>
-      c.id === customerId
-        ? { ...c, coinsBalance: Math.max(0, c.coinsBalance + delta) }
-        : c
-    );
     setCustomers(next);
     saveAdminCustomers(next);
+    try {
+      await updateCustomerCoinsInFirestore(customerId, updatedBalance);
+      showToast(`Updated ${custName} wallet (+${delta} coins)`);
+    } catch (err) {
+      reportWriteError(err);
+    }
   };
 
-  const handleSaveSettings = (nextSettings: AdminStoreSettings) => {
-    setSettings(nextSettings);
-    saveAdminSettings(nextSettings);
+  const handleSaveSettings = async (nextSettings: AdminStoreSettings) => {
+    setIsSavingFirebase(true);
+    try {
+      await saveSettingsToFirestore(nextSettings);
+      setSettings(nextSettings);
+      saveAdminSettings(nextSettings);
+      showToast('Store settings saved to Firebase');
+    } catch (err) {
+      reportWriteError(err);
+    } finally {
+      setIsSavingFirebase(false);
+    }
   };
 
-  const handleResetAllData = () => {
-    Object.values(ADMIN_STORAGE_KEYS).forEach((k) => {
-      try {
-        localStorage.removeItem(k);
-      } catch {}
-    });
-    const freshProds = buildInitialAdminProducts();
-    setOrders(INITIAL_ADMIN_ORDERS);
-    setProducts(freshProds);
-    setCustomers(INITIAL_ADMIN_CUSTOMERS);
-    setSettings(INITIAL_ADMIN_SETTINGS);
+  const handleResetAllData = async () => {
+    setIsSavingFirebase(true);
+    try {
+      await clearAllAdminFirestoreData();
+      Object.values(ADMIN_STORAGE_KEYS).forEach((k) => {
+        try {
+          localStorage.removeItem(k);
+        } catch {}
+      });
+      const freshProds = buildInitialAdminProducts();
+      setOrders(INITIAL_ADMIN_ORDERS);
+      setProducts(freshProds);
+      setCustomers(INITIAL_ADMIN_CUSTOMERS);
+      setSettings(INITIAL_ADMIN_SETTINGS);
+      showToast('All admin data cleared from Firebase');
+    } catch (err) {
+      reportWriteError(err);
+      throw err;
+    } finally {
+      setIsSavingFirebase(false);
+    }
   };
 
   const pendingBadge = orders.filter(
@@ -153,10 +396,10 @@ export const AdminPanelApp: React.FC = () => {
   ];
 
   const tabTitles: Record<AdminTab, string> = {
-    dashboard: 'Executive Atelier Overview',
+    dashboard: 'HSCraft Overview',
     orders: 'Custom Orders & Print Proofs',
     products: 'Catalog, Wall Clocks & Inventory',
-    categories: 'Boutique Categories',
+    categories: 'Storefront Categories',
     customers: 'Customers, Wishlist & Gift Coins',
     settings: 'Store Settings & Security',
   };
@@ -169,7 +412,7 @@ export const AdminPanelApp: React.FC = () => {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          background: 'radial-gradient(circle at 50% 35%, #ffffff 0%, #f8f5ef 100%)',
+          background: 'radial-gradient(circle at 50% 35%, #ffffff 0%, #f8fafc 100%)',
           padding: 20,
         }}
       >
@@ -177,22 +420,17 @@ export const AdminPanelApp: React.FC = () => {
           className="admin-panel-card"
           style={{ maxWidth: 380, width: '100%', textAlign: 'center', padding: 28 }}
         >
-          <div
+          <img
+            src="/logo-light.png"
+            alt="HSCraft"
             style={{
-              width: 52,
-              height: 52,
-              borderRadius: '50%',
-              background: '#fef3c7',
-              border: '1.5px solid #f59e0b',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              margin: '0 auto 14px',
-              color: '#92400e',
+              height: 64,
+              width: 'auto',
+              objectFit: 'contain',
+              margin: '0 auto 12px',
+              display: 'block',
             }}
-          >
-            <Lock className="w-5 h-5" />
-          </div>
+          />
           <h2 style={{ margin: '0 0 6px', fontSize: '1.25rem', fontWeight: 800 }}>
             Admin Panel Locked
           </h2>
@@ -263,11 +501,20 @@ export const AdminPanelApp: React.FC = () => {
       <aside className={`admin-sidebar ${mobileMenuOpen ? 'mobile-open' : ''}`}>
         <div className="admin-brand-box">
           <div className="admin-brand-mark">
-            <Crown className="w-5 h-5" />
+            <img
+              src="/logo-light.png"
+              alt="HSCraft Logo"
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'contain',
+                display: 'block',
+              }}
+            />
           </div>
           <div>
-            <div className="admin-brand-title">LUMINA ADMIN</div>
-            <div className="admin-brand-sub">Atelier Command Center</div>
+            <div className="admin-brand-title">HSCRAFT ADMIN</div>
+            <div className="admin-brand-sub">Admin Command Center</div>
           </div>
         </div>
 
@@ -340,10 +587,49 @@ export const AdminPanelApp: React.FC = () => {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Link href="/shop?category=wall-clocks" className="admin-link-btn">
-              <span>Clocks</span>
-            </Link>
-            <Link href="/" className="admin-btn-primary" style={{ textDecoration: 'none' }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '5px 10px',
+                borderRadius: 999,
+                fontSize: 11.5,
+                fontWeight: 700,
+                background:
+                  firebaseStatus === 'connected'
+                    ? '#ecfdf5'
+                    : firebaseStatus === 'error'
+                      ? '#fff1f2'
+                      : '#eef2ff',
+                border:
+                  firebaseStatus === 'connected'
+                    ? '1px solid #a7f3d0'
+                    : firebaseStatus === 'error'
+                      ? '1px solid #fecdd3'
+                      : '1px solid #c7d2fe',
+                color:
+                  firebaseStatus === 'connected'
+                    ? '#047857'
+                    : firebaseStatus === 'error'
+                      ? '#be123c'
+                      : '#4338ca',
+              }}
+              title={firebaseError || 'Synced with Firebase Firestore (hscraftwebsite-ecfa5)'}
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>
+                {isSavingFirebase
+                  ? 'Saving to Firebase...'
+                  : firebaseStatus === 'connected'
+                    ? 'Firebase Live'
+                    : firebaseStatus === 'error'
+                      ? 'Firebase Error'
+                      : 'Connecting Firebase...'}
+              </span>
+            </span>
+
+            <Link href="http://localhost:3000" target="_blank" className="admin-btn-primary" style={{ textDecoration: 'none' }}>
               <Store className="w-3.5 h-3.5" />
               <span>Open Storefront</span>
             </Link>
@@ -351,6 +637,22 @@ export const AdminPanelApp: React.FC = () => {
         </header>
 
         <main className="admin-content-pad">
+          {firebaseError && (
+            <div
+              style={{
+                marginBottom: 16,
+                padding: '12px 16px',
+                borderRadius: 12,
+                background: '#fff1f2',
+                border: '1px solid #fecdd3',
+                color: '#be123c',
+                fontSize: 12.5,
+                fontWeight: 700,
+              }}
+            >
+              Firebase Firestore Error: {firebaseError}. Please verify Firestore Database Rules in Firebase Console allow read/write access.
+            </div>
+          )}
           {activeTab === 'dashboard' && (
             <AdminDashboardTab
               orders={orders}
@@ -376,6 +678,9 @@ export const AdminPanelApp: React.FC = () => {
               products={products}
               onSaveProduct={handleSaveProduct}
               onDeleteProduct={handleDeleteProduct}
+              onDeleteSelectedProducts={handleDeleteSelectedProducts}
+              onImportProducts={handleImportProducts}
+              onClearAllProducts={handleClearAllProducts}
             />
           )}
 
@@ -389,7 +694,9 @@ export const AdminPanelApp: React.FC = () => {
           {activeTab === 'customers' && (
             <AdminCustomersTab
               customers={customers}
+              products={products}
               onUpdateCustomerCoins={handleUpdateCustomerCoins}
+              onNotify={showToast}
             />
           )}
 
@@ -400,10 +707,76 @@ export const AdminPanelApp: React.FC = () => {
               orders={orders}
               products={products}
               onResetAllData={handleResetAllData}
+              onNotify={showToast}
             />
           )}
         </main>
       </div>
+
+      {/* Global Toast Notifications */}
+      {toasts.length > 0 && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 20,
+            right: 20,
+            zIndex: 220,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+            maxWidth: 380,
+            width: 'calc(100vw - 40px)',
+            pointerEvents: 'none',
+          }}
+        >
+          {toasts.map((toast) => {
+            const isErr = toast.type === 'error';
+            return (
+              <div
+                key={toast.id}
+                style={{
+                  pointerEvents: 'auto',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  padding: '12px 14px',
+                  borderRadius: 12,
+                  background: isErr ? '#fff1f2' : '#ecfdf5',
+                  border: `1px solid ${isErr ? '#fecdd3' : '#a7f3d0'}`,
+                  color: isErr ? '#be123c' : '#065f46',
+                  boxShadow: '0 10px 28px rgba(15, 23, 42, 0.12)',
+                  fontSize: 13,
+                  fontWeight: 700,
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {isErr ? (
+                    <AlertCircle className="w-4 h-4" style={{ flexShrink: 0 }} />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4" style={{ flexShrink: 0 }} />
+                  )}
+                  <span>{toast.message}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setToasts((prev) => prev.filter((t) => t.id !== toast.id))}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    padding: 2,
+                    display: 'inline-flex',
+                  }}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

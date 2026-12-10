@@ -1,16 +1,18 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Shield, Download, RotateCcw, Check, Lock } from 'lucide-react';
 import { AdminStoreSettings, AdminOrder, AdminProductRecord } from '@/admin/admin-store';
 import { sounds } from '@/lib/audio';
+import { ConfirmDeleteModal } from '@/admin/components/ConfirmDeleteModal';
 
 interface AdminSettingsTabProps {
   settings: AdminStoreSettings;
-  onSaveSettings: (s: AdminStoreSettings) => void;
+  onSaveSettings: (s: AdminStoreSettings) => Promise<void> | void;
   orders: AdminOrder[];
   products: AdminProductRecord[];
-  onResetAllData: () => void;
+  onResetAllData: () => Promise<void> | void;
+  onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
@@ -19,13 +21,20 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
   orders,
   products,
   onResetAllData,
+  onNotify,
 }) => {
   const [form, setForm] = useState<AdminStoreSettings>(settings);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [showConfirmClearAll, setShowConfirmClearAll] = useState(false);
+  const [isClearingAll, setIsClearingAll] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    setForm(settings);
+  }, [settings]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onSaveSettings(form);
+    await onSaveSettings(form);
     sounds.playChime();
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2000);
@@ -46,10 +55,13 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `lumina-atelier-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `hscraft-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     sounds.playPop(520);
+    if (onNotify) {
+      onNotify('Backup JSON downloaded');
+    }
   };
 
   return (
@@ -60,12 +72,12 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
             <h3>Storefront & Admin Configuration</h3>
             <p>Manage dispatch SLA, gift coin cashback %, and Admin PIN lock</p>
           </div>
-          <Shield className="w-5 h-5 text-amber-600" />
+          <Shield className="w-5 h-5 text-indigo-600" />
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
-            <label className="admin-field-label">Atelier Brand Name</label>
+            <label className="admin-field-label">Store Brand Name</label>
             <input
               type="text"
               value={form.storeName}
@@ -125,8 +137,8 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
             style={{
               padding: 14,
               borderRadius: 12,
-              background: '#faf8f5',
-              border: '1px solid rgba(180, 140, 54, 0.25)',
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
@@ -150,7 +162,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
                 checked={form.adminPinEnabled}
                 onChange={(e) => setForm({ ...form, adminPinEnabled: e.target.checked })}
               />
-              <Lock className="w-4 h-4 text-amber-700" />
+              <Lock className="w-4 h-4 text-indigo-700" />
               <span>Enable Admin PIN Lock on /admin</span>
             </label>
 
@@ -183,7 +195,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
         <div className="admin-card-header">
           <div>
             <h3>Backup & Data Utilities</h3>
-            <p>Export orders/catalog JSON backup or restore default catalog</p>
+            <p>Export orders/catalog JSON backup or clear all stored admin data</p>
           </div>
         </div>
 
@@ -197,16 +209,36 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
             type="button"
             onClick={() => {
               sounds.playPop(420);
-              onResetAllData();
+              setShowConfirmClearAll(true);
             }}
             className="admin-btn-secondary"
             style={{ color: '#be123c', borderColor: '#fecaca', background: '#fff1f2' }}
           >
             <RotateCcw className="w-4 h-4" />
-            <span>Reset Admin Demo Data</span>
+            <span>Clear All Admin Data</span>
           </button>
         </div>
       </div>
+
+      {/* Confirm Clear All Data Modal */}
+      <ConfirmDeleteModal
+        isOpen={showConfirmClearAll}
+        title="Clear All Admin Data?"
+        description="Are you sure you want to delete all products, orders, and customers from Firebase and reset store settings?"
+        confirmLabel="Confirm Delete All"
+        isDeleting={isClearingAll}
+        onCancel={() => setShowConfirmClearAll(false)}
+        onConfirm={async () => {
+          setIsClearingAll(true);
+          try {
+            await onResetAllData();
+            sounds.playPop(400);
+            setShowConfirmClearAll(false);
+          } finally {
+            setIsClearingAll(false);
+          }
+        }}
+      />
     </div>
   );
 };

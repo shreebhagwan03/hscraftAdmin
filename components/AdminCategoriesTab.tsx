@@ -49,8 +49,8 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                   gap: 10,
                   padding: 14,
                   borderRadius: 14,
-                  background: '#faf8f5',
-                  border: '1px solid rgba(180, 140, 54, 0.25)',
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -63,7 +63,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                       borderRadius: 12,
                       objectFit: cat.id === 'wall-clocks' ? 'contain' : 'cover',
                       background: '#ffffff',
-                      border: '1px solid rgba(180, 140, 54, 0.3)',
+                      border: '1px solid #e2e8f0',
                       flexShrink: 0,
                     }}
                   />
@@ -78,8 +78,8 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                         gap: 4,
                         fontSize: 10.5,
                         fontWeight: 700,
-                        color: '#92400e',
-                        background: '#fef3c7',
+                        color: '#4338ca',
+                        background: '#eef2ff',
                         padding: '2px 8px',
                         borderRadius: 999,
                         marginTop: 4,
@@ -109,7 +109,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                     justifyContent: 'space-between',
                     marginTop: 'auto',
                     paddingTop: 8,
-                    borderTop: '1px dashed rgba(180, 140, 54, 0.25)',
+                    borderTop: '1px dashed #e2e8f0',
                   }}
                 >
                   <span style={{ fontSize: 11.5, fontWeight: 700, color: '#44403c' }}>
@@ -129,7 +129,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                       className="admin-icon-btn"
                       title="Open category on Store"
                     >
-                      <ExternalLink className="w-3.5 h-3.5 text-amber-700" />
+                      <ExternalLink className="w-3.5 h-3.5 text-indigo-700" />
                     </Link>
                   </div>
                 </div>
